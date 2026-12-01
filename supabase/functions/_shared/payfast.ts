@@ -11,14 +11,19 @@ export function payfastConfigured(): boolean {
   return Boolean(Deno.env.get("PAYFAST_MERCHANT_ID") && Deno.env.get("PAYFAST_MERCHANT_KEY"));
 }
 
-// PayFast's URL encoding: like PHP urlencode — spaces become "+".
-function pfEncode(value: string): string {
-  return encodeURIComponent(value.trim()).replace(/%20/g, "+");
+// PayFast's URL encoding is PHP urlencode(): spaces become "+", and ! ' ( ) * ~ are
+// percent-encoded too (encodeURIComponent leaves those alone).
+export function pfEncode(value: string): string {
+  return encodeURIComponent(value.trim())
+    .replace(/[!'()*~]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+    .replace(/%20/g, "+");
 }
 
-export function paramString(pairs: [string, string][]): string {
+// When sending a payment, empty fields are left out. When checking an ITN, PayFast signs
+// every field it sent — including empty ones — so pass includeEmpty = true there.
+export function paramString(pairs: [string, string][], includeEmpty = false): string {
   return pairs
-    .filter(([, value]) => value !== "")
+    .filter(([, value]) => includeEmpty || value !== "")
     .map(([key, value]) => `${key}=${pfEncode(value)}`)
     .join("&");
 }

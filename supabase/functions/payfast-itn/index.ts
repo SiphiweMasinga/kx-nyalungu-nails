@@ -4,7 +4,7 @@
 //   3. the merchant ID and amount match what we expect, 4. the payment is COMPLETE.
 // Docs: https://developers.payfast.co.za/docs#step_4_confirm_payment
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { centsToRand, md5Hex, paramString, payfastHost } from "../_shared/payfast.ts";
+import { centsToRand, md5Hex, paramString, payfastHost, pfEncode } from "../_shared/payfast.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false },
@@ -23,11 +23,11 @@ Deno.serve(async (request) => {
   const unsigned = pairs.filter(([key]) => key !== "signature");
 
   // 1. Signature
-  let base = paramString(unsigned);
+  let base = paramString(unsigned, true);
   const passphrase = Deno.env.get("PAYFAST_PASSPHRASE");
-  if (passphrase) base += `&passphrase=${encodeURIComponent(passphrase.trim()).replace(/%20/g, "+")}`;
+  if (passphrase) base += `&passphrase=${pfEncode(passphrase)}`;
   if ((await md5Hex(base)) !== data.signature) {
-    console.error("ITN rejected: bad signature", data.m_payment_id);
+    console.error("ITN rejected: bad signature", data.m_payment_id, "fields:", pairs.map(([k]) => k).join(","));
     return ok();
   }
 
@@ -35,7 +35,7 @@ Deno.serve(async (request) => {
   const validation = await fetch(`https://${payfastHost()}/eng/query/validate`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: paramString(unsigned),
+    body: paramString(unsigned, true),
   });
   if ((await validation.text()).trim() !== "VALID") {
     console.error("ITN rejected: PayFast validation failed", data.m_payment_id);
