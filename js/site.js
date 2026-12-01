@@ -613,6 +613,11 @@
     setStatus("Reserving your time…");
     try {
       const result = await api("create_booking", details);
+      if (result.payment?.redirect) {
+        setStatus("Taking you to secure payment…", "success");
+        window.location.href = result.payment.redirect;
+        return;
+      }
       if (result.payment) {
         setStatus("Taking you to secure payment…", "success");
         // Post the signed fields to PayFast.

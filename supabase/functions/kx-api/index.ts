@@ -3,6 +3,7 @@
 // Secrets are read from Edge Function secrets; nothing secret is sent to the browser.
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { centsToRand, payfastConfigured, payfastHost, signature } from "../_shared/payfast.ts";
+import { createCheckout, yocoConfigured } from "../_shared/yoco.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -268,7 +269,9 @@ async function handleCreateBooking(request: Request, body: Record<string, unknow
   }
 
   const deposit = depositFor(selection.totalCents, settings);
-  const onlinePayment = deposit > 0 && payfastConfigured();
+  // Yoco is used when its keys are set; otherwise PayFast; otherwise the deposit is paid by EFT.
+  const provider = deposit === 0 ? null : yocoConfigured() ? "yoco" : payfastConfigured() ? "payfast" : null;
+  const onlinePayment = provider !== null;
   const status = deposit === 0 ? "confirmed" : onlinePayment ? "pending_payment" : "requested";
   const startsAt = new Date(`${body.date}T${body.time}:00${TZ_OFFSET}`);
   const endsAt = new Date(startsAt.getTime() + settings.slot_interval_minutes * 60_000);
@@ -329,7 +332,26 @@ async function handleCreateBooking(request: Request, body: Record<string, unknow
 
   const result: Record<string, unknown> = { booking_id: booking.id, token, status };
 
-  if (onlinePayment) {
+  if (provider === "yoco") {
+    const siteUrl = (Deno.env.get("SITE_URL") ?? "").replace(/\/$/, "");
+    const statusUrl = `${siteUrl}/booking.html?b=${booking.id}&t=${token}`;
+    try {
+      const redirectUrl = await createCheckout({
+        amountCents: deposit,
+        bookingId: booking.id,
+        successUrl: statusUrl,
+        cancelUrl: `${statusUrl}&cancelled=1`,
+        failureUrl: `${statusUrl}&cancelled=1`,
+        description: `Deposit: ${selection.summary}, ${when}`.slice(0, 200),
+      });
+      result.payment = { redirect: redirectUrl };
+    } catch (error) {
+      // Free the slot again so the client can retry.
+      await db.from("bookings").delete().eq("id", booking.id);
+      console.error(error);
+      throw new HttpError(502, "Online payment is unavailable right now. Please try again in a minute, or WhatsApp us.");
+    }
+  } else if (provider === "payfast") {
     const siteUrl = (Deno.env.get("SITE_URL") ?? "").replace(/\/$/, "");
     const statusUrl = `${siteUrl}/booking.html?b=${booking.id}&t=${token}`;
     const [firstName, ...rest] = name.split(/\s+/);
